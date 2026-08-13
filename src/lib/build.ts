@@ -98,7 +98,7 @@ export async function buildSolas(buildDate: Date = new Date()): Promise<SolasBui
 		ranking,
 		noStrong,
 		fourFactsAlways: true,
-		attribution: ['Data from NOAA Space Weather Prediction Center', 'We use weather and climate data supplied by the Met Office'],
+		attribution: ['Data from NOAA Space Weather Prediction Center', 'Powered by Met Office data'],
 		machol: { line: macholLine, source: 'Machol et al. (2012)', checkDate }
 	};
 }
