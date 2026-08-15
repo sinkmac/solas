@@ -1,10 +1,117 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import type { SolasBuild } from '$lib/build';
 	import type { RegionState, RankedEntry } from '$lib/logic';
 	import { ukLocalHhmmWithZone } from '$lib/dst';
 
 	let { data }: { data: { build: SolasBuild } } = $props();
 	const b = $derived(data.build);
+
+	// === Location picker (progressive enhancement) ===
+	// Region list + coords come from the prerendered payload. The picker is a
+	// client-only enhancement on top of the server-rendered grid: if JS is off,
+	// the picker simply doesn't render and the core grid/facts still work.
+	const REGIONS_KEY = 'solas:region';
+	const NOTE_SEEN_KEY = 'solas:nearest-note-seen';
+	const regionBySlug = $derived(Object.fromEntries(b.regions.map((st) => [st.region.slug, st])));
+
+	let hydrated = $state(false); // true only after mount (guards SSR/localStorage)
+	let pinnedSlug = $state<string | null>(null);
+	let typed = $state('');
+	let noMatchHint = $state('');
+	let nearestNoteSeen = $state(false);
+
+	onMount(() => {
+		hydrated = true;
+		// Restore a remembered region (slug only — never raw coords). If
+		// localStorage is empty or unavailable, no pinned tile, both entries show.
+		try {
+			const saved = window.localStorage.getItem(REGIONS_KEY);
+			if (saved && regionBySlug[saved]) {
+				pinnedSlug = saved;
+				nearestNoteSeen = window.localStorage.getItem(NOTE_SEEN_KEY) === '1';
+			}
+		} catch {
+			/* no localStorage — no pin, no note */
+		}
+	});
+
+	const pinnedState = $derived(pinnedSlug ? regionBySlug[pinnedSlug] : null);
+	const useGeolocation = $derived(typeof window !== 'undefined' && 'geolocation' in window);
+
+	function haversineKm(lat1: number, lon1: number, lat2: number, lon2: number): number {
+		const R = 6371;
+		const dLat = ((lat2 - lat1) * Math.PI) / 180;
+		const dLon = ((lon2 - lon1) * Math.PI) / 180;
+		const a =
+			Math.sin(dLat / 2) ** 2 +
+			Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLon / 2) ** 2;
+		return 2 * R * Math.asin(Math.sqrt(a));
+	}
+
+	function rememberSlug(slug: string): void {
+		pinnedSlug = slug;
+		try {
+			window.localStorage.setItem(REGIONS_KEY, slug);
+		} catch {
+			/* non-persistent — pin still shows this visit */
+		}
+	}
+
+	function useMyLocation(): void {
+		// If permission is denied/blocked/unsupported, fail quietly: no banner,
+		// no repeated prompts — the manual search below is the fallback path.
+		if (!useGeolocation) return;
+		window.navigator.geolocation.getCurrentPosition(
+			(pos) => {
+				const { latitude, longitude } = pos.coords;
+				let nearest: { slug: string; km: number } | null = null;
+				for (const st of b.regions) {
+					const km = haversineKm(latitude, longitude, st.region.lat, st.region.lon);
+					if (!nearest || km < nearest.km) nearest = { slug: st.region.slug, km };
+				}
+				if (nearest) rememberSlug(nearest.slug);
+			},
+			() => {
+				/* denied/error — quiet; manual input is the fallback */
+			}
+		);
+	}
+
+	// Fuzzy/partial match against the 20 region names only. No free-text
+	// geocoding; nothing outside the fixed 20 can be resolved.
+	function resolveManual(): void {
+		const q = typed.trim().toLowerCase();
+		if (!q) {
+			noMatchHint = '';
+			return;
+		}
+		const tokens = q.split(/\s+/).filter(Boolean);
+		let best: RegionState | null = null;
+		let bestScore = Infinity;
+		for (const st of b.regions) {
+			const name = st.region.name.toLowerCase();
+			const score = tokens.every((t) => name.includes(t)) ? tokens.length : Infinity;
+			if (score < bestScore) {
+				bestScore = score;
+				best = st;
+			}
+		}
+		if (best) {
+			noMatchHint = '';
+			rememberSlug(best.region.slug);
+			if (!nearestNoteSeen) {
+				try {
+					window.localStorage.setItem(NOTE_SEEN_KEY, '1');
+				} catch {
+					/* noop */
+				}
+			}
+			nearestNoteSeen = true;
+		} else {
+			noMatchHint = 'No match — this is one of the 20 places we track. Pick one from the list.';
+		}
+	}
 
 	function recLabel(r: RegionState['recommendation']): string {
 		if (r === 'worth-checking') return 'Worth checking tonight';
@@ -44,6 +151,8 @@
 			? "Cloud cover is currently unavailable — the weather source in place does not report it; treat any night's seeing as a guide."
 			: 'Cloud cover from the ratified weather source.',
 	);
+
+	const nearestNote = 'This is the nearest of the 20 places we track — not necessarily near you. The gap gets wider the further you are from one of them.';
 </script>
 
 <svelte:head>
@@ -57,51 +166,80 @@
 		<p class="asof">As of {clock(b.buildUtc)}</p>
 	</header>
 
-	<p class="facts-intro">The verdict is the headline. <strong>Geomagnetic activity</strong> — the engine. <strong>Threshold</strong> — is your latitude clear? <strong>Darkness + moon</strong> — are you dark enough? <strong>Cloud</strong> — what's between you and the sky? Open a tile to see the working.</p>
+	{#if hydrated}
+		<section class="picker" aria-label="Choose your location">
+			<div class="picker-row">
+				<button type="button" class="locate" onclick={useMyLocation} disabled={!useGeolocation}>
+					Use my location
+				</button>
+				<span class="picker-divider">or</span>
+				<form class="picker-search" onsubmit={(e) => { e.preventDefault(); resolveManual(); }}>
+					<label for="region-search" class="vh">Type a place</label>
+					<input
+						id="manual-town"
+						type="text"
+						list="region-names"
+						placeholder="Type a place — e.g. Fort Will"
+						bind:value={typed}
+						autocomplete="off"
+					/>
+					<datalist id="region-names">
+						{#each b.regions as st}
+							<option value={st.region.name} label={st.region.name}></option>
+						{/each}
+					</datalist>
+				</form>
+			</div>
+			{#if noMatchHint}
+				<p class="picker-hint">{noMatchHint}</p>
+			{/if}
+		</section>
+	{/if}
 
-	<section class="grid" aria-label="Tonight's aurora verdicts by town">
-		{#each b.regions as st (st.region.slug)}
-			{#if st.recommendation !== 'unavailable'}
-				<details class="tile {st.recommendation}" aria-label={st.region.name}>
+	{#if pinnedState}
+		<section class="nearest" aria-label="Your nearest place tonight">
+			<div class="nearest-head">
+				<h2>Nearest to you</h2>
+				{#if !nearestNoteSeen}
+					<p class="nearest-note">{nearestNote}</p>
+				{/if}
+			</div>
+			{#if pinnedState.recommendation !== 'unavailable'}
+				<details class="tile {pinnedState.recommendation}" aria-label={pinnedState.region.name}>
 					<summary>
-						<span class="tile-name">{st.region.name}</span>
-						<span class="tile-verdict {st.recommendation}">{recLabel(st.recommendation)}</span>
+						<span class="tile-name">{pinnedState.region.name}</span>
+						<span class="tile-verdict {pinnedState.recommendation}">{recLabel(pinnedState.recommendation)}</span>
 					</summary>
-
 					<article class="card">
-						<h2 class="card-name">{st.region.name}</h2>
-						<p class="verdict {st.recommendation}">{recLabel(st.recommendation)}</p>
-						{#if st.allPositive}
+						<h2 class="card-name">{pinnedState.region.name}</h2>
+						<p class="verdict {pinnedState.recommendation}">{recLabel(pinnedState.recommendation)}</p>
+						{#if pinnedState.allPositive}
 							<p class="voice">{burstLine}</p>
 						{/if}
-
-						<details class="working" aria-label="Show the working for {st.region.name}">
+						<details class="working" aria-label="Show the working for {pinnedState.region.name}">
 							<summary>Show the working</summary>
 							<div class="facts">
 								<div class="fact">
 									<h3>1. Geomagnetic activity</h3>
-									<p>Current estimated Kp: <strong>{st.facts.f1.currentKp === null ? '—' : st.facts.f1.currentKp.toFixed(1)}</strong> (roughly {st.facts.f1.durationAtLevelMin ?? '—'} mins sitting at or near this level in the recent record)</p>
-									<p>Tonight's window forecast Kp: <strong>{st.facts.f1.windowKp === null ? '—' : st.facts.f1.windowKp.toFixed(1)}</strong></p>
+									<p>Current estimated Kp: <strong>{pinnedState.facts.f1.currentKp === null ? '—' : pinnedState.facts.f1.currentKp.toFixed(1)}</strong> (roughly {pinnedState.facts.f1.durationAtLevelMin ?? '—'} mins sitting at or near this level in the recent record)</p>
+									<p>Tonight's window forecast Kp: <strong>{pinnedState.facts.f1.windowKp === null ? '—' : pinnedState.facts.f1.windowKp.toFixed(1)}</strong></p>
 								</div>
-
 								<div class="fact">
 									<h3>2. Threshold clearance</h3>
-									<p>GeoMagnetic latitude {st.facts.f2.magLat.toFixed(0)}° (boundary {st.facts.f2.boundary.toFixed(0)}° at this Kp) — {st.facts.f2.cleared ? 'clear' : 'not clear'}.</p>
+									<p>GeoMagnetic latitude {pinnedState.facts.f2.magLat.toFixed(0)}° (boundary {pinnedState.facts.f2.boundary.toFixed(0)}° at this Kp) — {pinnedState.facts.f2.cleared ? 'clear' : 'not clear'}.</p>
 								</div>
-
 								<div class="fact">
 									<h3>3. Darkness + moon</h3>
-									<p>Requires {st.facts.f3.label}. {darkRangeLabel(st.facts.f3.darkForMin, st.facts.f3.startDark?.toISOString() ?? null, st.facts.f3.endDark?.toISOString() ?? null)}.</p>
-									<p>{st.facts.f3.moonClause}</p>
+									<p>Requires {pinnedState.facts.f3.label}. {darkRangeLabel(pinnedState.facts.f3.darkForMin, pinnedState.facts.f3.startDark?.toISOString() ?? null, pinnedState.facts.f3.endDark?.toISOString() ?? null)}.</p>
+									<p>{pinnedState.facts.f3.moonClause}</p>
 								</div>
-
 								<div class="fact">
 									<h3>4. Cloud cover</h3>
-									{#if st.facts.f4.percent === null}
-										<p>Cloud data is not available for this window right now — the weather source in place doesn't report it. {st.facts.f4.caveat}</p>
+									{#if pinnedState.facts.f4.percent === null}
+										<p>Cloud data is not available for this window right now — the weather source in place doesn't report it. {pinnedState.facts.f4.caveat}</p>
 									{:else}
-										<p>{st.facts.f4.percent.toFixed(0)}% cloud during the window.</p>
-										<p class="caveat">{st.facts.f4.caveat}</p>
+										<p>{pinnedState.facts.f4.percent.toFixed(0)}% cloud during the window.</p>
+										<p class="caveat">{pinnedState.facts.f4.caveat}</p>
 									{/if}
 								</div>
 							</div>
@@ -109,7 +247,62 @@
 					</article>
 				</details>
 			{/if}
-		{/each}
+		</section>
+	{/if}
+
+	<p class="facts-intro">The verdict is the headline. <strong>Geomagnetic activity</strong> — the engine. <strong>Threshold</strong> — is your latitude clear? <strong>Darkness + moon</strong> — are you dark enough? <strong>Cloud</strong> — what's between you and the sky? Open a tile to see the working.</p>
+
+	<section class="grid" aria-label="Tonight's aurora verdicts by town">
+		{#each b.regions as st (st.region.slug)}
+				{#if st.recommendation !== 'unavailable'}
+					<details class="tile {st.recommendation}" aria-label={st.region.name}>
+						<summary>
+							<span class="tile-name">{st.region.name}</span>
+							<span class="tile-verdict {st.recommendation}">{recLabel(st.recommendation)}</span>
+						</summary>
+
+						<article class="card">
+							<h2 class="card-name">{st.region.name}</h2>
+							<p class="verdict {st.recommendation}">{recLabel(st.recommendation)}</p>
+							{#if st.allPositive}
+								<p class="voice">{burstLine}</p>
+							{/if}
+
+							<details class="working" aria-label="Show the working for {st.region.name}">
+								<summary>Show the working</summary>
+								<div class="facts">
+									<div class="fact">
+										<h3>1. Geomagnetic activity</h3>
+										<p>Current estimated Kp: <strong>{st.facts.f1.currentKp === null ? '—' : st.facts.f1.currentKp.toFixed(1)}</strong> (roughly {st.facts.f1.durationAtLevelMin ?? '—'} mins sitting at or near this level in the recent record)</p>
+										<p>Tonight's window forecast Kp: <strong>{st.facts.f1.windowKp === null ? '—' : st.facts.f1.windowKp.toFixed(1)}</strong></p>
+									</div>
+
+									<div class="fact">
+										<h3>2. Threshold clearance</h3>
+										<p>GeoMagnetic latitude {st.facts.f2.magLat.toFixed(0)}° (boundary {st.facts.f2.boundary.toFixed(0)}° at this Kp) — {st.facts.f2.cleared ? 'clear' : 'not clear'}.</p>
+									</div>
+
+									<div class="fact">
+										<h3>3. Darkness + moon</h3>
+										<p>Requires {st.facts.f3.label}. {darkRangeLabel(st.facts.f3.darkForMin, st.facts.f3.startDark?.toISOString() ?? null, st.facts.f3.endDark?.toISOString() ?? null)}.</p>
+										<p>{st.facts.f3.moonClause}</p>
+									</div>
+
+									<div class="fact">
+										<h3>4. Cloud cover</h3>
+										{#if st.facts.f4.percent === null}
+											<p>Cloud data is not available for this window right now — the weather source in place doesn't report it. {st.facts.f4.caveat}</p>
+										{:else}
+											<p>{st.facts.f4.percent.toFixed(0)}% cloud during the window.</p>
+											<p class="caveat">{st.facts.f4.caveat}</p>
+										{/if}
+									</div>
+								</div>
+							</details>
+						</article>
+					</details>
+				{/if}
+			{/each}
 	</section>
 
 	{#if !b.noStrong && !b.noTieTautology}
@@ -209,6 +402,92 @@
 		background: rgba(95, 168, 211, 0.06);
 		font-size: 0.9rem;
 		color: #dbe6f2;
+	}
+
+	/* === Location picker === */
+	.picker {
+		margin: 1.25rem 0 0;
+		padding: 0.9rem 1rem;
+		border: 1px solid #22344e;
+		border-radius: 12px;
+		background: rgba(10, 18, 32, 0.5);
+	}
+	.picker-row {
+		display: flex;
+		align-items: center;
+		gap: 0.6rem;
+		flex-wrap: wrap;
+	}
+	.locate {
+		background: linear-gradient(180deg, #2a4468, #1b2f4a);
+		color: #f2f7fc;
+		border: 1px solid #3c5a82;
+		border-radius: 8px;
+		padding: 0.5rem 0.9rem;
+		font-weight: 600;
+		cursor: pointer;
+	}
+	.locate:hover:not(:disabled) {
+		border-color: #5fa8d3;
+	}
+	.locate:disabled {
+		opacity: 0.5;
+		cursor: not-allowed;
+	}
+	.picker-divider {
+		color: #8fa3bd;
+		font-size: 0.85rem;
+	}
+	.picker-search input {
+		flex: 1 1 10rem;
+		background: rgba(5, 10, 18, 0.7);
+		color: #f2f7fc;
+		border: 1px solid #22344e;
+		border-radius: 8px;
+		padding: 0.5rem 0.7rem;
+		min-width: 9rem;
+	}
+	.picker-search input:focus {
+		border-color: #5fa8d3;
+		outline: none;
+	}
+	.picker-hint {
+		margin: 0.6rem 0 0;
+		font-size: 0.85rem;
+		color: #d98a7a;
+	}
+	.vh {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip: rect(0 0 0 0);
+		white-space: nowrap;
+	}
+
+	/* === Nearest to you (pinned tile) === */
+	.nearest {
+		margin-top: 1.25rem;
+		padding: 0.9rem 1rem 1.1rem;
+		border: 1px solid #3c5a82;
+		border-radius: 12px;
+		background: rgba(36, 60, 92, 0.14);
+	}
+	.nearest-head {
+		display: flex;
+		flex-direction: column;
+		gap: 0.3rem;
+		margin-bottom: 0.5rem;
+	}
+	.nearest-head h2 {
+		margin: 0;
+		font-size: 1.05rem;
+		color: #f2f7fc;
+	}
+	.nearest-note {
+		margin: 0;
+		font-size: 0.85rem;
+		color: #a9bdd6;
 	}
 
 	/* === Tile grid (4a): small town tiles, name + verdict === */
