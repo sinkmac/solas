@@ -225,10 +225,24 @@
 		background: rgba(10, 18, 32, 0.62);
 		-webkit-backdrop-filter: blur(2px);
 		backdrop-filter: blur(2px);
-		transition: border-color 0.15s ease, transform 0.15s ease;
+		transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
 	}
 	.tile[open] {
 		border-color: #3c5a82;
+	}
+	/* Worth-checking tiles stand out (aurora-tinted accent, from the sky
+	   gradient's green-teal). Not-tonight tiles stay as-is. */
+	.tile.worth-checking {
+		border-color: #4a8f6f;
+		box-shadow: 0 0 0 1px rgba(120, 200, 160, 0.35), 0 0 16px rgba(120, 200, 160, 0.16);
+		background: linear-gradient(180deg, rgba(120, 200, 160, 0.10), rgba(10, 18, 32, 0.62) 55%);
+	}
+	.tile.worth-checking[open] {
+		border-color: #5fbf8f;
+		box-shadow: 0 0 0 1px rgba(120, 200, 160, 0.55), 0 0 22px rgba(120, 200, 160, 0.24);
+	}
+	.tile.worth-checking .tile-verdict {
+		color: #7ad99a;
 	}
 	.tile summary {
 		list-style: none;
