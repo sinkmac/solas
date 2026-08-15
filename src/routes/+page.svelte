@@ -70,7 +70,10 @@
 					const km = haversineKm(latitude, longitude, st.region.lat, st.region.lon);
 					if (!nearest || km < nearest.km) nearest = { slug: st.region.slug, km };
 				}
-				if (nearest) rememberSlug(nearest.slug);
+				if (nearest) {
+					rememberSlug(nearest.slug);
+					noteSeenForFutureVisits();
+				}
 			},
 			() => {
 				/* denied/error — quiet; manual input is the fallback */
@@ -100,16 +103,22 @@
 		if (best) {
 			noMatchHint = '';
 			rememberSlug(best.region.slug);
-			if (!nearestNoteSeen) {
-				try {
-					window.localStorage.setItem(NOTE_SEEN_KEY, '1');
-				} catch {
-					/* noop */
-				}
-			}
-			nearestNoteSeen = true;
+			noteSeenForFutureVisits();
 		} else {
 			noMatchHint = 'No match — this is one of the 20 places we track. Pick one from the list.';
+		}
+	}
+
+	/**
+	 * Persist that the nearest-place note has been shown, so LATER VISITS do
+	 * not repeat it. The note itself stays visible for the rest of this visit
+	 * (it is an honesty disclosure the first-time reader should see).
+	 */
+	function noteSeenForFutureVisits(): void {
+		try {
+			window.localStorage.setItem(NOTE_SEEN_KEY, '1');
+		} catch {
+			/* noop */
 		}
 	}
 
