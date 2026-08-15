@@ -6,12 +6,15 @@
  * builds the per-region four-fact state + the ranked comparison. All of it is
  * baked into the static output at build time.
  *
- * Cloud economics: the brief's source (Global Spot) has no cloud field, and
- * the cloud source is not yet ratified (Phase 0 — pending Sink's decision).
- * So the orchestrator reads CLOUD_SOURCE (default 'unavailable') and makes
- * ZERO Met calls in that mode — we will not burn 20 live calls per build to
- * rediscover a field we know does not exist. When a cloud source is ratified,
- * set CLOUD_SOURCE=open-meteo|met-atmospheric and the seam produces values.
+ * Cloud economics: the brief's source (Global Spot) has NO cloud field, and
+ * the cloud decision is a DELIBERATE dated deferral (15 Aug 2026, joint
+ * Solas + BiteForecast): stay cloudless while pre-revenue. Do not re-open
+ * until real ad revenue exists AND the paid/commercial terms of a candidate
+ * source are read directly. So the orchestrator stays in CLOUD_SOURCE
+ * 'unavailable' mode, making ZERO Met calls — we will not burn 20 live calls
+ * per build to rediscover a field the source does not have. When (or if)
+ * re-opened, set CLOUD_SOURCE=open-meteo|met-atmospheric and the seam
+ * produces values.
  */
 
 import { REGIONS } from './data/regions.ts';

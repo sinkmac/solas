@@ -8,12 +8,24 @@
  * maxScreenAirTemp / windSpeed10m / screenRelativeHumidity / uvIndex but no
  * cloud parameter in any timestep.
  *
- * So Fact 4 (cloud) is rendered HONESTLY UNAVAILABLE until a ratified cloud
- * source exists. This module is the single seam where a cloud source drops
- * in — swap the fetch inside fetchRegionalCloud and the rest of the site
- * (logic, ranking, render) needs no change. Options pending Sink's decision
- * (see the brief / Phase 0): Met Atmospheric gridded (GRIB2, licence-clean,
- * heavier) or Open-Meteo (JSON, cloud_cover, attribution split).
+ * So Fact 4 (cloud) is rendered HONESTLY UNAVAILABLE — and this is a
+ * DELIBERATE, dated deferral, not an open decision. DECISION (15 Aug 2026,
+ * Solas + BiteForecast joint): stay cloudless while both properties are
+ * pre-revenue. The Met Office Global Spot source has no cloud field, and the
+ * commercial-cleared alternatives (Open-Meteo paid at $29/mo, or a new
+ * source requiring fresh licence work) are not worth spending against revenue
+ * that doesn't yet exist. The Kp-tie tautology fallback (ranking) staying
+ * live is a feature of this state, not a bug. RE-OPEN ONLY WHEN: real
+ * advertising revenue exists to weigh the spend against, AND the paid
+ * commercial terms have been read directly from the primary source (the same
+ * discipline applied to Global Spot). Until then, do not re-open this in a
+ * future brief.
+ *
+ * This module is the single seam where a cloud source drops in — swap the
+ * fetch inside fetchRegionalCloud and the rest of the site (logic, ranking,
+ * render) needs no change. Candidate on re-open: Open-Meteo (JSON,
+ * cloud_cover, paid/commercial) or a commercial-cleared source decided then.
+ *
  *
  * Auth: apikey header — sourced at build from process.env.METOFFICE_DATAHUB_KEY
  * (never client-exposed, never printed).
