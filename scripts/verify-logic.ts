@@ -68,11 +68,11 @@ check('ranking formula worked example (Kp6, cloud20%) = 0.72', Math.abs(score - 
 import { buildRanking, type RegionState, regionClearsThreshold } from '../src/lib/logic.ts';
 // Fabricate states where nothing clears the gate.
 const mkRegion = (slug: string, name: string, magLat: number): RegionState['region'] => ({ slug, name, lat: 58, lon: -3, magLat });
-const stubState = (slot: string, darkEnough: boolean, windowKp: number, cleared: boolean): RegionState => ({
+const stubState = (slot: string, darkEnough: boolean, windowKp: number, cleared: boolean, cloud: number | null = 30): RegionState => ({
 	region: mkRegion(slot, slot, 61),
 	facts: {
 		f1: { currentKp: 2, durationAtLevelMin: 30, windowKp, source: '' },
-		f2: { magLat: 61, boundary: 60, cleared, source: '' },
+		f2: { magLat: 61, boundary: 60, cleared, source: '', machol: 'Machol et al. (2012)' },
 		f3: {
 			regime: 'astronomical',
 			label: 'astronomical darkness',
@@ -84,10 +84,10 @@ const stubState = (slot: string, darkEnough: boolean, windowKp: number, cleared:
 			moonClause: '',
 			moonAltitudeAtWindow: 5
 		},
-		f4: { percent: 30, source: '', caveat: '' }
+		f4: { percent: cloud, source: '', caveat: '' }
 	},
 	allPositive: false,
-	recommendation: darkEnough ? 'worth-checking' : 'not-tonight'
+	recommendation: darkEnough && cleared ? 'worth-checking' : 'not-tonight'
 });
 
 const start = new Date('2026-08-14T21:00:00Z');
@@ -115,6 +115,26 @@ check('entered region carries formula score', r2.ranking[0].score > 0);
 check('Lerwick clears at Kp3', regionClearsThreshold(lerwick, 3));
 check('Campbeltown fails at Kp3', !regionClearsThreshold(campbeltown, 3), `campbeltown magLat ${campbeltown.magLat} vs boundary ${kpThresholdBoundary(3)}`);
 check('Campbeltown clears at Kp5', regionClearsThreshold(campbeltown, 5));
+
+// === 7. Ranking/card gate alignment (brief option a) ===
+const gateStart = new Date('2026-08-15T21:00:00Z');
+const gateEnd = new Date('2026-08-16T01:00:00Z');
+
+// darkness + Kp pass, but threshold NOT cleared → must be excluded (fix).
+const gateStates: RegionState[] = [stubState('norththresholdfails', true, 6, false)];
+const g1 = buildRanking(gateStates, gateStart, gateEnd);
+check('threshold-failed region excluded from ranking', g1.ranking.length === 0 && g1.noStrong === true, JSON.stringify(g1.ranking.map((e) => e.region.slug)));
+
+// === 8. Tie collapse (brief option a): cloud out + uniform window Kp → no list ===
+const tieA = stubState('tie-a', true, 3, true, null);
+const tieB = stubState('tie-b', true, 3, true, null);
+const t = buildRanking([tieA, tieB], gateStart, gateEnd);
+check('Kp tie + cloud out → ranking dropped, noTieTautology true', t.ranking.length === 0 && t.noTieTautology === true, JSON.stringify(t.ranking) + ` noStrong=${t.noStrong}`);
+
+// Cloud PRESENT with differing figures breaks the tie → list kept.
+const diff: RegionState[] = [stubState('dur-a', true, 6, true, 20), stubState('dur-b', true, 6, true, 40)];
+const cl = buildRanking(diff, gateStart, gateEnd);
+check('cloud present + different figures → ranking kept', cl.ranking.length === 2 && cl.noTieTautology === false, `len=${cl.ranking.length} tautology=${cl.noTieTautology}`);
 
 // === 6. Machol line present (from build output, if produced) ===
 // Verified in build/payload; here we assert the source constant pattern exists.

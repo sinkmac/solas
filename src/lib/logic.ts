@@ -194,21 +194,29 @@ export interface RankedEntry {
 
 /**
  * Ranking — strictly the brief's formula. A region enters only if it clears
- * its own darkness gate AND forecast Kp >= 3. If cloud is unavailable, the
- * cloud term (0.4) contributes zero and the ranking is labelled aurora-only.
+ * the SAME gate as its own card verdict (threshold + darkness + cloud): a
+ * ranked tile must never read "Not tonight" on its own card. If cloud is
+ * unavailable, the cloud term (0.4) contributes zero and the ranking is
+ * labelled aurora-only. When cloud is out AND every eligible region ties on
+ * the only live input (window Kp), no ranking exists — we drop the list
+ * rather than manufacture a top-N from a tied, weak field (brief option a).
  */
 export function buildRanking(
 	states: RegionState[],
 	windowStartUtc: Date,
 	windowEndUtc: Date
-): { ranking: RankedEntry[]; noStrong: boolean } {
+): { ranking: RankedEntry[]; noStrong: boolean; noTieTautology: boolean } {
 	const entries: RankedEntry[] = [];
 
 	for (const st of states) {
 		const f = st.facts;
 		const darknessCleared = f.f3.darkEnough;
 		const kpGate = (f.f1.windowKp ?? 0) >= 3;
-		const entered = darknessCleared && kpGate;
+		// Aligned to the card verdict (logic.ts buildRegionState: f2.cleared
+		// AND darkEnough AND (cloud null or <50)).
+		const thresholdCleared = f.f2.cleared;
+		const cloudGate = f.f4.percent === null || f.f4.percent < 50;
+		const entered = darknessCleared && kpGate && thresholdCleared && cloudGate;
 
 		const kpScore = (f.f1.windowKp ?? 0) / 9;
 		const cloudClear = f.f4.percent === null ? 0 : (100 - f.f4.percent) / 100;
@@ -218,7 +226,18 @@ export function buildRanking(
 	}
 
 	const enteredOnes = entries.filter((e) => e.entered).sort((a, b) => b.score - a.score);
-	return { ranking: enteredOnes, noStrong: enteredOnes.length === 0 };
+
+	// (a) tie collapse: with cloud unavailable and every entered region on the
+	// same window Kp, the ranking is a tautology — drop it, no fake top-N.
+	const cloudOut = (states.length > 0 && states.every((t) => t.facts.f4.percent === null)) || states.length === 0;
+	const kpTie = enteredOnes.length > 0 && enteredOnes.every((e) => e.windowKp === enteredOnes[0].windowKp);
+	const noTieTautology = cloudOut && kpTie;
+
+	return {
+		ranking: noTieTautology ? [] : enteredOnes,
+		noStrong: enteredOnes.length === 0,
+		noTieTautology
+	};
 }
 
 function round3(n: number): number {

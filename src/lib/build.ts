@@ -31,6 +31,7 @@ export interface SolasBuild {
 	regions: RegionState[];
 	ranking: RankedEntry[];
 	noStrong: boolean;
+	noTieTautology: boolean;
 	fourFactsAlways: true;
 	attribution: string[];
 	machol: { line: string; source: string; checkDate: string };
@@ -82,7 +83,7 @@ export async function buildSolas(buildDate: Date = new Date()): Promise<SolasBui
 		buildRegionState(region, currentKp, durationAtLevelMin, forecastWindowKp, start, end, cloudReadings[i]?.percent ?? null)
 	);
 
-	const { ranking, noStrong } = buildRanking(regions, start, end);
+	const { ranking, noStrong, noTieTautology } = buildRanking(regions, start, end);
 
 	const macholLine = 'Under these conditions, aurora has been visible at this latitude roughly four times in five — clear skies and darkness permitting.';
 	const checkDate = buildDate.toISOString().slice(0, 10);
@@ -97,6 +98,7 @@ export async function buildSolas(buildDate: Date = new Date()): Promise<SolasBui
 		regions,
 		ranking,
 		noStrong,
+		noTieTautology,
 		fourFactsAlways: true,
 		attribution: ['Data from NOAA Space Weather Prediction Center', 'Powered by Met Office data'],
 		machol: { line: macholLine, source: 'Machol et al. (2012)', checkDate }

@@ -53,7 +53,7 @@
 		<div class="facts">
 			<div class="fact">
 				<h3>1. Geomagnetic activity</h3>
-				<p>Current estimated Kp: <strong>{st.facts.f1.currentKp === null ? '—' : st.facts.f1.currentKp.toFixed(1)}</strong> ({st.facts.f1.durationAtLevelMin ?? '—'} min at or above this level)</p>
+				<p>Current estimated Kp: <strong>{st.facts.f1.currentKp === null ? '—' : st.facts.f1.currentKp.toFixed(1)}</strong> (roughly {st.facts.f1.durationAtLevelMin ?? '—'} mins sitting at or near this level in the recent record)</p>
 				<p>Tonight's window forecast Kp: <strong>{st.facts.f1.windowKp === null ? '—' : st.facts.f1.windowKp.toFixed(1)}</strong></p>
 				<small>{st.facts.f1.source}</small>
 			</div>
@@ -91,7 +91,9 @@
 
 <section class="ranking">
 	<h2>Tonight's best options</h2>
-	{#if b.noStrong}
+	{#if b.noTieTautology}
+		<p><strong>No strong options tonight.</strong> On tonight's forecast every region clears the same gates — a tied field, and cloud data is unavailable, so nothing ranks above anything else. The cards above are the honest read.</p>
+	{:else if b.noStrong}
 		<p><strong>No strong options tonight.</strong> No region clears both its darkness gate and forecast Kp ≥ 3. A quiet sky — the stage is not set.</p>
 	{:else}
 		<p>Ranked by forecast Kp and cloud, across the 20 regions. {b.cloudMode === 'unavailable' ? 'Cloud data is unavailable, so the ranking reflects geomagnetic activity only.' : 'Cloud data included.'}</p>
@@ -110,7 +112,7 @@
 
 <footer>
 	<p>{b.attribution[0]} · {b.attribution[1]}</p>
-	<p class="asof-sm">Data baked at {clock(b.buildUtc)}. Rebuilt 14:00 / 19:00 / 22:00 UTC daily.</p>
+	<p class="asof-sm">Data fetched {clock(b.buildUtc)}. Scheduled updates: 14:00 / 19:00 / 22:00 UTC.</p>
 </footer>
 
 <style>
