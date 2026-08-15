@@ -109,3 +109,43 @@ export function windowSlotIsos(forecastTimes: string[], buildDate: Date): string
 	});
 	return slots;
 }
+
+// === Display layer: user-facing times must be UK LOCAL (Europe/London), =====
+// === DST-aware — never the build machine's tz and never raw UTC.      =====
+
+/**
+ * Render a UTC instant as UK local wall-clock "HH:MM", using the real
+ * Europe/London IANA rule (BST in summer, GMT in winter, transition days
+ * handled by the tz database — not a hardcoded season rule).
+ */
+export function ukLocalHhmm(iso: string): string {
+	const d = new Date(iso);
+	if (Number.isNaN(d.getTime())) return '';
+	const parts = new Intl.DateTimeFormat('en-GB', {
+		hour: '2-digit',
+		minute: '2-digit',
+		hour12: false,
+		timeZone: 'Europe/London'
+	}).formatToParts(d);
+	const h = parts.find((p) => p.type === 'hour')?.value ?? '';
+	const m = parts.find((p) => p.type === 'minute')?.value ?? '';
+	return `${h}:${m}`;
+}
+
+/**
+ * The UK zone abbreviation at a UTC instant: "BST" (summer) or "GMT" (winter),
+ * derived from the real offset rather than a hardcoded season so transition
+ * days stay honest.
+ */
+export function ukZoneLabel(iso: string): 'BST' | 'GMT' {
+	return londonUtcOffsetMs(new Date(iso)) > 0 ? 'BST' : 'GMT';
+}
+
+/**
+ * "HH:MM BST/GMT" — the display form for the darkness-window copy. Recomputes
+ * the UK zone label each call so whatever the reading window spans stays honest.
+ */
+export function ukLocalHhmmWithZone(iso: string): string {
+	const t = ukLocalHhmm(iso);
+	return t ? `${t} ${ukZoneLabel(iso)}` : '';
+}

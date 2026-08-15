@@ -11,7 +11,7 @@
  * window, and that a fixture forecast slot inside each window is selected.
  */
 
-import { londonUtcOffsetMs, windowSlotIsos } from '../src/lib/dst.ts';
+import { londonUtcOffsetMs, windowSlotIsos, ukLocalHhmm, ukZoneLabel, ukLocalHhmmWithZone } from '../src/lib/dst.ts';
 
 let failures = 0;
 function check(name: string, ok: boolean, detail = '') {
@@ -54,6 +54,23 @@ check('BST window excludes 15/18/03', !bstIn.includes('2026-07-15T15:00:00Z') &&
 // hour it represents across seasons. We already asserted this above; surface
 // it as one explicit check:
 check('same local window = different UTC slots across seasons', JSON.stringify(gmtIn) !== JSON.stringify(bstIn), `GMT ${JSON.stringify(gmtIn)} vs BST ${JSON.stringify(bstIn)}`);
+
+// === 5. DISPLAY LAYER: user-facing times are UK LOCAL, DST-aware ===
+// These are the acceptance tests the display-layer fix adds: the darkness
+// window and any other user-facing copy must render Europe/London, NOT the
+// build machine's tz (Netlify = UTC) and NOT raw UTC.
+// A fixed UTC instant is an hour LATER on the clock in BST (UTC+1):
+check('BST: 23:35Z renders as 00:35 UK local (build-machine-tz independent: Netlify runs UTC, must still be BST)', ukLocalHhmm('2026-08-15T23:35:00Z') === '00:35', `got ${ukLocalHhmm('2026-08-15T23:35:00Z')}`);
+check('BST: zone label is BST in summer', ukZoneLabel('2026-08-15T23:35:00Z') === 'BST', `got ${ukZoneLabel('2026-08-15T23:35:00Z')}`);
+check('UK-local dark window copy carries zone', ukLocalHhmmWithZone('2026-08-15T23:35:00Z') === '00:35 BST', `got ${ukLocalHhmmWithZone('2026-08-15T23:35:00Z')}`);
+
+// GMT (winter) is aligned — 22:30Z stays 22:30.
+check('GMT: 22:30Z renders as 22:30 UK local (no shift)', ukLocalHhmm('2026-01-15T22:30:00Z') === '22:30', `got ${ukLocalHhmm('2026-01-15T22:30:00Z')}`);
+check('GMT: zone label is GMT', ukZoneLabel('2026-01-15T22:30:00Z') === 'GMT', `got ${ukZoneLabel('2026-01-15T22:30:00Z')}`);
+
+// Transition honesty: the "as of" clock must reflect BST on a BST date even
+// when the instant is in UTC clock terms close to midnight.
+check('transition-dir: not the machine tz (fixed BST instant everywhere)', ukLocalHhmm('2026-08-15T02:00:00Z') === '03:00', `got ${ukLocalHhmm('2026-08-15T02:00:00Z')}`);
 
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILURE(S)`);
 process.exit(failures === 0 ? 0 : 1);

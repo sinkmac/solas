@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { SolasBuild } from '$lib/build';
 	import type { RegionState, RankedEntry } from '$lib/logic';
+	import { ukLocalHhmmWithZone } from '$lib/dst';
 
 	let { data }: { data: { build: SolasBuild } } = $props();
 	const b = $derived(data.build);
@@ -11,19 +12,31 @@
 		return 'Data unavailable';
 	}
 
-	function fmtHhmm(iso: string | null): string {
-		if (!iso) return '—';
+	function clock(iso: string): string {
+		// "as of ..." from the build timestamp, in UK LOCAL time — never the
+		// build machine's tz (Netlify is UTC) and never raw UTC. The IANA rule
+		// handles BST/GMT and transition days automatically.
 		const d = new Date(iso);
-		const parts = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'UTC' }).formatToParts(d);
-		const h = parts.find((p) => p.type === 'hour')?.value ?? '';
-		const m = parts.find((p) => p.type === 'minute')?.value ?? '';
-		return `${h}:${m} UTC`;
+		const s = d.toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/London' });
+		return `${s} ${ukZoneOf(d)}`;
 	}
 
-	function clock(iso: string): string {
-		// "as of ..." from the build timestamp, in local time for the reader.
-		const d = new Date(iso);
-		return d.toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' });
+	function ukZoneOf(d: Date): string {
+		// Surface the UK zone on the human-readable clock line.
+		const off = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London', timeZoneName: 'short' })
+			.formatToParts(d)
+			.find((p) => p.type === 'timeZoneName')?.value;
+		return off ?? '';
+	}
+
+	function darkRangeLabel(min: number, startIso: string | null, endIso: string | null): string {
+		// Bug 2: a zero-length (or absent) darkness window gets real copy, not
+		// a placeholder artefact like "0 min (—–—)".
+		if (min <= 0 || !startIso || !endIso) return 'No darkness window tonight';
+		// Bug 3: with the boundary refinement, start < end whenever duration>0;
+		// the two can no longer collapse to the same displayed minute. Format
+		// each end in UK local with its own zone label (honest at transitions).
+		return `${min} min (${ukLocalHhmmWithZone(startIso)}–${ukLocalHhmmWithZone(endIso)})`;
 	}
 
 	const macholSource = $derived(`${b.machol.source}, verified ${b.machol.checkDate}`);
@@ -67,7 +80,7 @@
 
 			<div class="fact">
 				<h3>3. Darkness + moon</h3>
-				<p>Requires {st.facts.f3.label}. Dark in the window: {st.facts.f3.darkForMin} min ({fmtHhmm(st.facts.f3.startDark?.toISOString() ?? null)}–{fmtHhmm(st.facts.f3.endDark?.toISOString() ?? null)}).</p>
+				<p>Requires {st.facts.f3.label}. {darkRangeLabel(st.facts.f3.darkForMin, st.facts.f3.startDark?.toISOString() ?? null, st.facts.f3.endDark?.toISOString() ?? null)}.</p>
 				<p>{st.facts.f3.moonClause}</p>
 				<small>Editorial darkness pivot anchored to NOAA's G1 (Kp5) threshold. Lunar phase/altitude from Meeus.</small>
 			</div>

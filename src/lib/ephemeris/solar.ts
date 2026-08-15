@@ -166,11 +166,26 @@ export function solarRegime(date: Date, latitude: number, longitude: number): So
 	return 'daylight';
 }
 
+/** Is the required darkness regime in effect at a UTC instant? */
+function isDarkAt(t: number, latitude: number, longitude: number, required: SolarRegime): boolean {
+	const d = new Date(t);
+	const regime = solarRegime(d, latitude, longitude);
+	return required === 'astronomical' ? regime === 'astronomical' : regime === 'astronomical' || regime === 'nautical';
+}
+
 /**
- * Scan a window for continuous darkness. Given a start/end instant (UTC) and
- * a required regime, walk the window in small steps and return the maximum
- * contiguous dark stretch. Step size 10 min is enough for a human "dark
- * tonight" answer.
+ * Scan a window for darkness and return the maximum contiguous dark stretch
+ * with its EXACT boundary instants (not coarse 5-min samples).
+ *
+ * darkWindow's naive step-scan has two display bugs when the dark stretch is
+ * short or zero: a single 5-min step sets startDark == endDark (displayed as
+ * "5 min (00:30–00:30)"), and a zero-length stretch leaves both null
+ * (displayed as "0 min (—–—)"). The fix refines both edge crossings by
+ * bisection so start < end whenever duration > 0.
+ *
+ * Step size 5 min is used only to FIND the (dark | not-dark) regions; the
+ * boundaries between them are then pinned to sub-minute precision by a
+ * monotone bisection of solar altitude across the threshold.
  */
 export function darkWindow(
 	start: Date,
@@ -179,26 +194,83 @@ export function darkWindow(
 	longitude: number,
 	required: SolarRegime
 ): { darkFor: number; /* minutes dark */ startDark: Date | null; endDark: Date | null } {
-	const step = 5 * 60000; // 5 min
+	const step = 5 * 60000; // 5 min — coarse detection only
 	let darkFor = 0;
 	let startDark: Date | null = null;
 	let endDark: Date | null = null;
+	// Track the last dark sample so we can bisect the exit boundary later.
+	let lastDarkSample: Date | null = null;
 	let inDark = false;
 
 	for (let t = start.getTime(); t <= end.getTime(); t += step) {
 		const d = new Date(t);
-		const regime = solarRegime(d, latitude, longitude);
-		const isDark = required === 'astronomical' ? regime === 'astronomical' : regime === 'astronomical' || regime === 'nautical';
-		if (isDark) {
+		const dark = isDarkAt(t, latitude, longitude, required);
+		if (dark) {
 			darkFor += step / 60000;
 			if (!inDark) {
 				startDark = d;
 				inDark = true;
 			}
 			endDark = d;
+			lastDarkSample = d;
 		} else {
+			if (lastDarkSample) {
+				// Sharpen the exit boundary between last dark sample and this
+				// non-dark sample.
+				endDark = bisectBoundary(lastDarkSample.getTime(), t, true, latitude, longitude, required);
+			}
 			inDark = false;
 		}
 	}
+
+	if (startDark) {
+		// Sharpen the entry boundary: between the sample just before the first
+		// dark sample (or the window start) and the first dark sample itself.
+		const lo = Math.max(start.getTime(), startDark.getTime() - step);
+		startDark = bisectBoundary(lo, startDark.getTime(), false, latitude, longitude, required);
+		if (endDark) {
+			// Recompute duration from the exact boundaries (minutes, 2dp).
+			darkFor = Math.round(((endDark.getTime() - startDark.getTime()) / 60000) * 100) / 100;
+		}
+	}
+
 	return { darkFor, startDark, endDark };
+}
+
+/**
+ * Locate the exact threshold-crossing instant between two UTC sample times,
+ * one dark (isDark) and one not, by monotone bisection.
+ *
+ * @param darkT  a UTC instant known to be dark (regime satisfied)
+ * @param otherT a UTC instant known to be not-dark
+ * @param otherIsLater whether `otherT` is AFTER `darkT` (true: exiting
+ *                     darkness at `otherT`; false: entering darkness at
+ *                     `otherT`)
+ */
+function bisectBoundary(
+	darkT: number,
+	otherT: number,
+	otherIsLater: boolean,
+	latitude: number,
+	longitude: number,
+	required: SolarRegime
+): Date {
+	let a = darkT;
+	let b = otherT;
+	// Keep a as the dark side regardless of ordering.
+	if (otherIsLater !== (a < b)) {
+		const tmp = a;
+		a = b;
+		b = tmp;
+	}
+	// a is dark, b is not-dark (guaranteed by callers). Bisect.
+	for (let i = 0; i < 60; i++) {
+		const mid = (a + b) / 2;
+		if (isDarkAt(mid, latitude, longitude, required)) {
+			a = mid;
+		} else {
+			b = mid;
+		}
+	}
+	return new Date(b);
 }
